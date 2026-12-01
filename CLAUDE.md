@@ -320,7 +320,7 @@ The schema models the hardware-to-delivery lifecycle plus the NN job queue. Conc
   (→ `devkit_bases`). Writers: `DevkitShipment.create()` (ValueError for bad recipient / terms / ids,
   `DevkitShipmentMissing` for an unknown flex or base, `DevkitShipmentConflict` with `.conflicts` for an unlocked
   base or a flex on another `ready_to_ship` shipment or a base on another `ready_to_ship` / `shipped` one; locks the
-  rows FOR UPDATE), `.mark_shipped()` and `.cancel()` (both only from `ready_to_ship`). **The ship date is
+  rows FOR UPDATE), `.mark_shipped()` and `.cancel()` (both only from `ready_to_ship`). **v0.88.0 (#1648):** `attn` (the label's "Attn:" line; `create` defaults it to `recipient_name`, and axio-server's migration backfilled it so); `update_details(attn=, carrier=, tracking_number=)` sets only the keys given (blank clears) on a `ready_to_ship` or `shipped` box, refused on a cancelled one; `mark_shipped` no longer requires carrier or tracking (given ones replace the saved ones); `redact_contact(resp)` blanks `CONTACT_FIELDS` (email, phone, address lines, postal code) and each flex owner's email and uid and sets `redacted`, for a reader without a login. **The ship date is
   `owner_since`** (decided for #1403): `mark_shipped` calls `Devkit.set_owner` with the same holder and terms and
   `owner_since = shipped_at` for every flex whose `owner_email` is the recipient's, so no owner-history row; other
   flexes are left alone and returned in `owner_not_recipient`. A base on a shipped shipment never returns to the

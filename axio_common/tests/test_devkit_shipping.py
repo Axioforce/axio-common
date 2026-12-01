@@ -40,7 +40,7 @@ from axio_common.models.devkit import (
 from axio_common.models.devkit_shipping import (
     DevkitBase, DevkitBaseEvent, DevkitShipment, DevkitShipmentBase,
     DevkitShipmentConflict, DevkitShipmentFlex, DevkitShipmentMissing,
-    normalize_store_records, shipment_response,
+    normalize_store_records, redact_contact, shipment_response,
 )
 
 UID_A = "0037324E4236501000340020"
@@ -338,8 +338,6 @@ def test_ship_twice_or_after_cancel_is_a_conflict(db):
     _kit(db)
     _locked(db, UID_A)
     row = _ship(db)
-    with pytest.raises(ValueError, match="tracking"):
-        row.mark_shipped(db, carrier="FedEx", tracking_number=" ")
     row.mark_shipped(db, carrier="FedEx", tracking_number="7946")
     db.commit()
     with pytest.raises(DevkitShipmentConflict, match="shipped"):
@@ -354,3 +352,74 @@ def test_cancel_needs_a_reason(db):
     row = _ship(db)
     with pytest.raises(ValueError, match="reason"):
         row.cancel(db, reason="")
+
+
+# --- attn, saved tracking, redaction (#1648) -----------------------------------
+
+def test_attn_defaults_to_the_recipient(db):
+    _kit(db)
+    _locked(db, UID_A)
+    assert _ship(db).attn == "Ada Lovelace"
+
+
+def test_attn_given_is_kept(db):
+    _kit(db)
+    _locked(db, UID_A)
+    assert _ship(db, attn=" Receiving dock ").attn == "Receiving dock"
+
+
+def test_details_are_saved_before_shipping_and_used_by_ship(db):
+    _kit(db)
+    _locked(db, UID_A)
+    row = _ship(db)
+    assert row.update_details(carrier="UPS", tracking_number=" 1Z9 ") == [
+        "carrier", "tracking_number"]
+    assert row.status == "ready_to_ship"
+    assert row.update_details(carrier="UPS") == []
+    row.mark_shipped(db)
+    assert (row.status, row.carrier, row.tracking_number) == (
+        "shipped", "UPS", "1Z9")
+
+
+def test_ship_without_tracking_is_allowed(db):
+    _kit(db)
+    _locked(db, UID_A)
+    row = _ship(db)
+    row.mark_shipped(db)
+    assert row.status == "shipped" and row.tracking_number is None
+
+
+def test_tracking_can_be_added_after_shipping_not_after_cancel(db):
+    _kit(db)
+    _locked(db, UID_A)
+    row = _ship(db)
+    row.mark_shipped(db)
+    row.update_details(tracking_number="7946", attn="")
+    assert row.tracking_number == "7946" and row.attn is None
+
+
+def test_a_cancelled_shipment_and_unknown_fields_are_refused(db):
+    _kit(db)
+    _locked(db, UID_A)
+    row = _ship(db)
+    with pytest.raises(ValueError, match="status"):
+        row.update_details(status="shipped")
+    row.cancel(db, reason="wrong address")
+    with pytest.raises(DevkitShipmentConflict, match="cancelled"):
+        row.update_details(tracking_number="7946")
+
+
+def test_redaction_hides_how_to_reach_them_and_nothing_else(db):
+    _kit(db)
+    _locked(db, UID_A)
+    resp = shipment_response(db, _ship(db))
+    out = redact_contact(resp)
+    assert out.redacted and not resp.redacted
+    for f in ("recipient_email", "recipient_phone", "address_line1",
+              "address_line2", "postal_code"):
+        assert getattr(out, f) is None
+    assert (out.recipient_name, out.recipient_org, out.attn, out.city) == (
+        "Ada Lovelace", "Analytical", "Ada Lovelace", "Chicago")
+    assert all(f.owner_email is None and f.owner_uid is None
+               for f in out.flexes)
+    assert [f.device_axf_id for f in out.flexes] == [KIT_1]

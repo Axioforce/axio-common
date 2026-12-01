@@ -409,6 +409,8 @@ class DevkitShipment(Base):
     recipient_email = Column(String, nullable=False, index=True)
     recipient_phone = Column(String, nullable=True)
     recipient_org = Column(String, nullable=True)
+    #: The label's "Attn:" line. Defaults to the recipient's name at create.
+    attn = Column(String, nullable=True)
     address_line1 = Column(String, nullable=False)
     address_line2 = Column(String, nullable=True)
     city = Column(String, nullable=False)
@@ -466,7 +468,8 @@ class DevkitShipment(Base):
                ref: Optional[str] = None,
                return_by: Optional[date] = None,
                notes: Optional[str] = None,
-               created_by: Optional[str] = None) -> "DevkitShipment":
+               created_by: Optional[str] = None,
+               attn: Optional[str] = None) -> "DevkitShipment":
         """A new `ready_to_ship` shipment. The only way one is created.
 
         Checks, in order, with nothing written on a refusal:
@@ -554,7 +557,8 @@ class DevkitShipment(Base):
         row = cls(status=SHIPMENT_READY, kind=kind_text, ref=_clean(ref),
                   return_by=return_by, notes=_clean(notes),
                   created_at=now, created_by=_clean(created_by),
-                  updated_at=now, **fields)
+                  updated_at=now,
+                  attn=_clean(attn) or fields["recipient_name"], **fields)
         row.flexes = [DevkitShipmentFlex(device_axf_id=f) for f in flex_ids]
         row.bases = [DevkitShipmentBase(mcu_uid=b) for b in base_uids]
         db.add(row)
@@ -563,8 +567,32 @@ class DevkitShipment(Base):
             f"{len(flex_ids)} flex(es), {len(base_uids)} base(s)")
         return row
 
-    def mark_shipped(self, db: Session, *, carrier: str,
-                     tracking_number: str,
+    def update_details(self, **changes) -> List[str]:
+        """Set the label's `attn`, the `carrier` and the `tracking_number`
+        (only the keys given; a blank value clears it), on a shipment that is
+        ready to ship or already shipped (a tracking number is often known
+        only after the box is handed over, or typed wrong). Returns the
+        fields that changed. DevkitShipmentConflict on a cancelled one;
+        ValueError on any other key. Does NOT commit."""
+        bad = sorted(set(changes) - set(SHIPMENT_DETAIL_FIELDS))
+        if bad:
+            raise ValueError(f"not a shipment detail: {', '.join(bad)}")
+        if self.status == SHIPMENT_CANCELLED:
+            raise DevkitShipmentConflict(
+                f"shipment #{self.id} is {self.status}; its details are "
+                f"final")
+        changed = []
+        for key, value in changes.items():
+            value = _clean(value)
+            if getattr(self, key) != value:
+                setattr(self, key, value)
+                changed.append(key)
+        if changed:
+            self.updated_at = current_time()
+        return changed
+
+    def mark_shipped(self, db: Session, *, carrier: Optional[str] = None,
+                     tracking_number: Optional[str] = None,
                      shipped_at: Optional[datetime] = None,
                      shipped_by: Optional[str] = None) -> Dict[str, list]:
         """`ready_to_ship` -> `shipped`, and the ship date onto the flexes.
@@ -575,20 +603,20 @@ class DevkitShipment(Base):
         date and writes no owner history. A flex with no owner or another
         owner is left alone and named in the result, so the page can say so.
 
+        `carrier` / `tracking_number` replace the saved ones when given.
+        Neither is required: a box handed over without tracking still
+        shipped; the page asks for them.
+
         Returns `{"owner_since_set": [ids], "owner_not_recipient": [ids]}`.
-        DevkitShipmentConflict when the shipment is not ready to ship;
-        ValueError without a carrier or tracking number. Does NOT commit.
+        DevkitShipmentConflict when the shipment is not ready to ship.
+        Does NOT commit.
         """
         if self.status != SHIPMENT_READY:
             raise DevkitShipmentConflict(
                 f"shipment #{self.id} is {self.status}; only a "
                 f"{SHIPMENT_READY} shipment can be marked shipped")
-        carrier = _clean(carrier)
-        tracking = _clean(tracking_number)
-        if not carrier:
-            raise ValueError("carrier is required")
-        if not tracking:
-            raise ValueError("tracking_number is required")
+        carrier = _clean(carrier) or self.carrier
+        tracking = _clean(tracking_number) or self.tracking_number
         when = shipped_at or current_time()
         who = _clean(shipped_by)
 
@@ -856,12 +884,23 @@ class DevkitShipmentRequest(BaseModel):
     bases: List[str] = []
     #: Defaults to the token's role.
     created_by: Optional[str] = None
+    #: The label's "Attn:" line; defaults to `recipient_name`.
+    attn: Optional[str] = None
+
+
+class DevkitShipmentDetailsRequest(BaseModel):
+    """Body of `PATCH /devkit/shipments/{id}`: only the keys sent change;
+    a blank value clears one."""
+    attn: Optional[str] = None
+    carrier: Optional[str] = None
+    tracking_number: Optional[str] = None
 
 
 class DevkitShipRequest(BaseModel):
-    """Body of `POST /devkit/shipments/{id}/ship`."""
-    carrier: str
-    tracking_number: str
+    """Body of `POST /devkit/shipments/{id}/ship`. Carrier and tracking
+    replace the saved ones when given; neither is required."""
+    carrier: Optional[str] = None
+    tracking_number: Optional[str] = None
     #: Defaults to now.
     shipped_at: Optional[datetime] = None
     shipped_by: Optional[str] = None
@@ -910,10 +949,13 @@ class DevkitShipmentResponse(BaseModel):
     id: int
     status: str
     recipient_name: str
-    recipient_email: str
+    #: None (with the address lines, postal code and phone) in a `redacted`
+    #: response: what a reader without a login gets (`redact_contact`).
+    recipient_email: Optional[str] = None
     recipient_phone: Optional[str] = None
     recipient_org: Optional[str] = None
-    address_line1: str
+    attn: Optional[str] = None
+    address_line1: Optional[str] = None
     address_line2: Optional[str] = None
     city: str
     region: Optional[str] = None
@@ -923,6 +965,7 @@ class DevkitShipmentResponse(BaseModel):
     ref: Optional[str] = None
     return_by: Optional[date] = None
     notes: Optional[str] = None
+    redacted: bool = False
     created_at: datetime
     created_by: Optional[str] = None
     updated_at: datetime
@@ -939,6 +982,28 @@ class DevkitShipmentResponse(BaseModel):
     #: and flexes left alone because their owner is not the recipient.
     owner_since_set: Optional[List[str]] = None
     owner_not_recipient: Optional[List[str]] = None
+
+
+#: What `update_details` may set.
+SHIPMENT_DETAIL_FIELDS = ("attn", "carrier", "tracking_number")
+
+#: Hidden from a reader without a login: how to reach the person.
+CONTACT_FIELDS = ("recipient_email", "recipient_phone", "address_line1",
+                  "address_line2", "postal_code")
+FLEX_CONTACT_FIELDS = ("owner_email", "owner_uid")
+
+
+def redact_contact(resp: DevkitShipmentResponse) -> DevkitShipmentResponse:
+    """The shipment as anyone may see it: who and what, never how to reach
+    them (CONTACT_FIELDS, and each flex owner's email and uid)."""
+    out = resp.model_copy(deep=True)
+    for f in CONTACT_FIELDS:
+        setattr(out, f, None)
+    for item in out.flexes:
+        for f in FLEX_CONTACT_FIELDS:
+            setattr(item, f, None)
+    out.redacted = True
+    return out
 
 
 def shipment_response(db: Session, shipment: DevkitShipment
