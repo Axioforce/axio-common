@@ -54,6 +54,9 @@ Characterization-grid captures (v0.69.0) keep their bucket shape, dotted date an
 They are not session files: a job names them (Neuralizer `DEVKIT_GRID_FILES`) and
 `download_grid_captures()` fetches them with every sidecar of the device.
 
+End-of-line captures (v0.89.0, AxioTDK kind `eol`, tag `EL`) are cached the same way under
+`<cache>/<type>/<device_id>/eol/<dotted-date>/`; `eol_prefix()` is their bucket prefix.
+
 ### Mapping a cache path back to a bucket key (recovery / backfill)
 
 `cache_path_for_key()` maps bucket→cache; its exact inverse is

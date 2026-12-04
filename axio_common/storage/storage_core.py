@@ -427,6 +427,14 @@ GRID_SIDECAR_DIR = "axiosaurus"
 _GRID_CAPTURE_RE = re.compile(
     rf"^(?P<head>[^/]+/[^/]+/{GRID_DIR}/[^/]+)/(?P<name>[^/]+)\.csv\.gz$")
 
+# End-of-line captures (AxioTDK kind "eol", tag EL, #1314) have the same shape
+# as the grid's: <type>/<device>/eol/<iso-date>/<capture>.csv.gz plus an
+# axiosaurus/ sidecar folder.
+EOL_DIR = "eol"
+_DATED_DIRS = (GRID_DIR, EOL_DIR)
+_DATED_CAPTURE_RE = re.compile(
+    rf"^(?P<head>[^/]+/[^/]+/(?:{GRID_DIR}|{EOL_DIR})/[^/]+)/(?P<name>[^/]+)\.csv\.gz$")
+
 
 def cache_path_for_key(key: str, cache_root: Path | None = None) -> Path:
     """Map a bucket key to the local cache path.
@@ -444,10 +452,10 @@ def cache_path_for_key(key: str, cache_root: Path | None = None) -> Path:
         if rest.endswith(".csv.gz"):
             rest = rest[:-3]
         return root / m.group("head") / "calibration_data" / m.group("kind") / rest
-    # A grid capture is gunzipped by ensure_local like an input file, so its
-    # cache name must lose '.gz' too (it used to keep it: plain CSV bytes under
-    # a .csv.gz name, which pandas then fails to gunzip).
-    g = _GRID_CAPTURE_RE.match(translated)
+    # A grid or EOL capture is gunzipped by ensure_local like an input file, so
+    # its cache name must lose '.gz' too (it used to keep it: plain CSV bytes
+    # under a .csv.gz name, which pandas then fails to gunzip).
+    g = _DATED_CAPTURE_RE.match(translated)
     if g:
         return root / g.group("head") / (g.group("name") + ".csv")
     return root / translated
@@ -514,9 +522,9 @@ def bucket_key_for_cache_path(cache_path, cache_root: Path | None = None) -> str
         # 3) restore the .csv.gz extension a gunzipped cache file lost.
         if parts[-1].endswith(".csv"):
             parts[-1] = parts[-1] + ".gz"
-    # 4) grid subtree: its date dir is one level deeper, and a capture (a
-    #    .csv directly in the date dir) gets its .csv.gz back.
-    if len(parts) >= 5 and parts[2] == GRID_DIR:
+    # 4) grid and EOL subtrees: the date dir is one level deeper, and a
+    #    capture (a .csv directly in the date dir) gets its .csv.gz back.
+    if len(parts) >= 5 and parts[2] in _DATED_DIRS:
         if DOTTED_DATE_RE.match(parts[3]):
             parts[3] = _iso_from_dotted(parts[3])
         if len(parts) == 5 and parts[4].endswith(".csv"):
@@ -1190,6 +1198,11 @@ def grid_prefix(device_id: str, date: Optional[str] = None) -> str:
     that date's directory."""
     p = f"{device_prefix(device_id)}{GRID_DIR}/"
     return f"{p}{date}/" if date else p
+
+
+def eol_prefix(device_id: str) -> str:
+    """'<type>/<device>/eol/': the device's end-of-line captures (#1314)."""
+    return f"{device_prefix(device_id)}{EOL_DIR}/"
 
 
 def is_grid_capture_key(key: str) -> bool:

@@ -18,7 +18,18 @@ CANONICAL_KEYS = [
     "18/18-8c665420/axiosaurus_characterization/2026-10-20/18-8c665420-AC-CYLg729Ad4r4_10.20.2026.csv.gz",
     "18/18-8c665420/axiosaurus_characterization/2026-10-20/axiosaurus/"
     "18-8c665420-AC-cylindergrid-CYLg729Ad4r4_10.20.2026_729.json",
+    "18/18-fe14b60f/eol/2026-11-30/18-fe14b60f-EL-CYLn18Ad4r1_11.30.2026.csv.gz",
+    "18/18-fe14b60f/eol/2026-11-30/axiosaurus/eol_11.30.2026_r1.json",
 ]
+
+
+def test_eol_capture_cache_name_is_gunzipped(tmp_path):
+    """An EOL capture (#1314) is gunzipped like a grid capture, so it is cached as .csv."""
+    key = "18/18-fe14b60f/eol/2026-11-30/18-fe14b60f-EL-CYLn18Ad4r1_11.30.2026.csv.gz"
+    assert (sc.cache_path_for_key(key, cache_root=tmp_path)
+            == tmp_path / "18/18-fe14b60f/eol/11.30.2026/18-fe14b60f-EL-CYLn18Ad4r1_11.30.2026.csv")
+    assert sc.eol_prefix("18-fe14b60f") == "18/18-fe14b60f/eol/"
+    assert not sc.is_grid_capture_key(key)
 
 
 def test_grid_capture_cache_name_is_gunzipped(tmp_path):
