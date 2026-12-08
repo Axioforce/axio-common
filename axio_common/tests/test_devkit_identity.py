@@ -268,12 +268,20 @@ def test_uid_case_is_not_a_board_swap(db):
     assert shippability(db, KIT)["shippable"] is True
 
 
-def test_a_real_swap_still_un_ships(db):
+def test_a_base_swap_does_not_un_ship(db):
+    # EOL tests the flex; a flex ships on whichever base it is loaded on.
     Devkit.record_identity(db, KIT, tmp_uid=TMP, mcu_uid=MCU, source="t")
     _eol(db, tool="axio-devkit eol", passed=True, checks={},
          mcu="0037324E4236501000340099")
+    assert shippability(db, KIT)["shippable"] is True
+
+
+def test_a_flex_swap_still_un_ships(db):
+    Devkit.record_identity(db, KIT, tmp_uid=TMP, mcu_uid=MCU, source="t")
+    _eol(db, tool="axio-devkit eol", passed=True, checks={},
+         tmp="21E8A3E64BAD")
     out = shippability(db, KIT)
-    assert out["shippable"] is False and "mcu_uid" in out["reason"]
+    assert out["shippable"] is False and "tmp_uid" in out["reason"]
 
 
 def test_a_failed_tmp_read_at_eol_is_not_a_mismatch(db):

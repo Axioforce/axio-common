@@ -1122,7 +1122,10 @@ def _identifier_mismatch(row: "EolResult",
     if devkit is None:
         return []
     out = []
-    for field in ("flex_fp", "tmp_uid", "mcu_uid"):
+    # The base board is not compared (Stephen, 2026-12-08): EOL tests the
+    # flex, and since ship-from-the-pile (#1404) a flex is moved onto
+    # whichever base it ships with. The device id follows the flex.
+    for field in ("flex_fp", "tmp_uid"):
         tested = getattr(row, field)
         current = getattr(devkit, field)
         if not _unread(field, tested) and not _unread(field, current) and \
@@ -1145,8 +1148,9 @@ def shippability(db: Session, device_axf_id: str,
       3. still matches the unit's current identifiers.
 
     (3) is the clause that earns this being a function rather than a column.
-    A unit that passed EOL and then had its base board swapped has a passing
-    test on file for hardware it no longer contains; a stored flag would
+    A unit that passed EOL and then had its flex's TMP118 change has a passing
+    test on file for hardware it no longer contains (the base board is not
+    compared: EOL tests the flex, which ships on any base, #1404); a stored flag would
     still read True, and the swap is recorded in `devkit_assignment_history`
     precisely because nobody would otherwise notice. Deriving it means the
     swap un-ships the unit the moment it is recorded, with no second write
@@ -1243,8 +1247,8 @@ def shippability(db: Session, device_axf_id: str,
     return {"shippable": False, "eol_result_id": None, "passed_at": None,
             "reason": f"{device_axf_id} has a passing end-of-line test "
                       f"(#{row.id}{_eol_when(row)}), but the unit's "
-                      f"{changed} no longer matches what was tested. A board "
-                      f"has been swapped since; the unit needs a fresh EOL "
+                      f"{changed} no longer matches what was tested. The "
+                      f"flex has been swapped since; it needs a fresh EOL "
                       f"run."}
 
 
